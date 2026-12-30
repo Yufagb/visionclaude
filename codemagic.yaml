@@ -1,0 +1,59 @@
+workflows:
+  ios-build:
+    name: Build VisionClaude iOS
+    max_build_duration: 60
+    instance_type: mac_mini_m2
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install XcodeGen
+        script: brew install xcodegen
+      - name: Patch project.yml for runner Xcode version
+        script: |
+          cd ClaudeVision/ios
+          XCODE_VER=$(xcodebuild -version | head -1 | awk '{print $2}')
+          echo "Runner Xcode version: $XCODE_VER"
+          sed -i '' "s/xcodeVersion: .*/xcodeVersion: \"$XCODE_VER\"/" project.yml
+          cat project.yml
+      - name: Generate Xcode Project
+        script: |
+          cd ClaudeVision/ios
+          xcodegen generate
+      - name: Resolve SPM Dependencies
+        script: |
+          cd ClaudeVision/ios
+          xcodebuild -resolvePackageDependencies \
+            -scheme ClaudeVision \
+            -project ClaudeVision.xcodeproj \
+            -clonedSourcePackagesDirPath ./spm-cache
+      - name: Build for iOS (unsigned)
+        script: |
+          cd ClaudeVision/ios
+          xcodebuild build \
+            -scheme ClaudeVision \
+            -project ClaudeVision.xcodeproj \
+            -destination 'generic/platform=iOS' \
+            -configuration Release \
+            -clonedSourcePackagesDirPath ./spm-cache \
+            -derivedDataPath ./build \
+            CODE_SIGN_IDENTITY="-" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            DEVELOPMENT_TEAM="" \
+            AD_HOC_CODE_SIGNING_ALLOWED=YES \
+            ONLY_ACTIVE_ARCH=NO
+      - name: Package IPA
+        script: |
+          APP_PATH=$(find ClaudeVision/ios/build -name "ClaudeVision.app" -type d | head -1)
+          if [ -z "$APP_PATH" ]; then
+            echo "ERROR: .app not found"
+            find ClaudeVision/ios/build -name "*.app" -type d
+            exit 1
+          fi
+          echo "Found app at: $APP_PATH"
+          mkdir -p Payload
+          cp -r "$APP_PATH" Payload/
+          zip -r VisionClaude.ipa Payload
+          echo "IPA size: $(du -h VisionClaude.ipa | cut -f1)"
+    artifacts:
+      - VisionClaude.ipa
