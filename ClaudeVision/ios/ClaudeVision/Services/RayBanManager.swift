@@ -25,6 +25,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
     @Published var isRegistered: Bool = false
 
     // DAT SDK
+    private var deviceSession: DeviceSession?
     private var streamSession: StreamSession?
     private var deviceSelector: AutoDeviceSelector?
     private var stateToken: AnyListenerToken?
@@ -125,13 +126,36 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         let selector = AutoDeviceSelector(wearables: wearables)
         self.deviceSelector = selector
 
-        // Stream at 30fps, high resolution (720x1280)
+        // Create a DeviceSession, then add a camera stream to it
+        let devSession: DeviceSession
+        do {
+            devSession = try wearables.createSession(deviceSelector: selector)
+        } catch {
+            print("[RayBan] Failed to create device session: \(error)")
+            connectionStatus = .error("Device session error: \(error.localizedDescription)")
+            return
+        }
+        self.deviceSession = devSession
+
         let config = StreamSessionConfig(
             videoCodec: .raw,
             resolution: .high,
             frameRate: 30
         )
-        let session = StreamSession(streamSessionConfig: config, deviceSelector: selector)
+
+        let session: StreamSession
+        do {
+            guard let s = try devSession.addStream(config: config) else {
+                print("[RayBan] addStream returned nil")
+                connectionStatus = .error("Could not create camera stream")
+                return
+            }
+            session = s
+        } catch {
+            print("[RayBan] Failed to add stream: \(error)")
+            connectionStatus = .error("Stream error: \(error.localizedDescription)")
+            return
+        }
         self.streamSession = session
 
         // Monitor device availability
@@ -250,6 +274,7 @@ class RayBanManager: NSObject, ObservableObject, FrameSource {
         deviceMonitorTask?.cancel()
         deviceMonitorTask = nil
         streamSession = nil
+        deviceSession = nil
         deviceSelector = nil
         isRunning = false
         connectionStatus = .disconnected
